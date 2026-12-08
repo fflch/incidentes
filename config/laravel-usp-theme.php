@@ -17,14 +17,20 @@ $menu = [
         'can' => 'admin',
     ],
     [
-        'text' => '<i class="fas fa-check-circle me-1"></i> Alertas Resolvidos',
-        'url' => 'alerts/resolvidos',
+        'text' => '<i class="fas fa-bell me-1"></i> Alertas',
         'can' => 'admin',
-    ],
-    [
-        'text' => '<i class="fas fa-archive me-1"></i> Alertas Ignorados',
-        'url' => 'alerts/ignorados',
-        'can' => 'admin',
+        'submenu' => [
+            [
+                'text' => '<i class="fas fa-check-circle me-1"></i> Resolvidos',
+                'url' => 'alerts/resolvidos',
+                'can' => 'admin',
+            ],
+            [
+                'text' => '<i class="fas fa-archive me-1"></i> Ignorados',
+                'url' => 'alerts/ignorados',
+                'can' => 'admin',
+            ],
+        ],
     ],
     [
         'text' => '<i class="fas fa-sliders-h me-1"></i> Regras',

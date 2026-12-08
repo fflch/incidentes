@@ -14,7 +14,7 @@
             <h1 class="h3 mb-1"><i class="fas fa-archive text-secondary me-2"></i>Alertas Ignorados</h1>
             <p class="text-muted mb-0">
                 Alertas cuja mensagem contém um texto das <a href="{{ route('ignore-rules.index') }}">regras para ignorar</a>.
-                Ficam arquivados, sem responsável e sem e-mail para ninguém. Repetições semelhantes continuam sendo agrupadas.
+                Ficam arquivados, sem responsável e sem e-mail para ninguém. Repetições do mesmo serviço e da mesma regra são agrupadas no alerta principal.
             </p>
         </div>
         <div class="d-flex gap-2">

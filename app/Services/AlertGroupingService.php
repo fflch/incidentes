@@ -14,7 +14,7 @@ class AlertGroupingService
 
     /**
      * Executa a varredura completa (normaliza grupos e agrupa os alertas
-     * pendentes e os ignorados). Alertas resolvidos não são considerados.
+     * pendentes). Alertas resolvidos e ignorados não são considerados.
      * Usado tanto pelo agendamento quanto pela interface.
      * O resultado da última execução fica guardado em cache.
      */
@@ -28,7 +28,6 @@ class AlertGroupingService
             'threshold' => $threshold,
             'raizes_corrigidas' => $this->normalizeGroups(),
             'pendentes_agrupados' => $this->groupPendingAlerts($threshold),
-            'ignorados_agrupados' => $this->groupIgnoredAlerts($threshold),
         ];
 
         Cache::forever(self::LAST_RUN_CACHE_KEY, $result);
@@ -46,16 +45,12 @@ class AlertGroupingService
         return $this->groupByStatus('pendente', $threshold ?? self::DEFAULT_SIMILARITY_THRESHOLD);
     }
 
-    public function groupIgnoredAlerts(?float $threshold = null): int
-    {
-        return $this->groupByStatus(Alert::STATUS_IGNORADO, $threshold ?? self::DEFAULT_SIMILARITY_THRESHOLD);
-    }
-
     /**
-     * Agrupa um único alerta (ex.: recém-cadastrado pela interface) a um grupo
-     * similar com o mesmo status (pendente com pendente, ignorado com ignorado).
-     * Alertas resolvidos não são agrupados. Retorna a raiz do grupo, ou null se
-     * não encontrou nenhum similar.
+     * Agrupa um único alerta (ex.: recém-cadastrado pela interface ou pela API).
+     *  - pendente: entra no grupo pendente similar (mesmo serviço, texto parecido);
+     *  - ignorado: entra no grupo ignorado do mesmo serviço e da mesma regra;
+     *  - resolvido: não é agrupado.
+     * Retorna a raiz do grupo, ou null se não encontrou nenhum.
      */
     public function groupAlert(Alert $alert, ?float $threshold = null): ?Alert
     {
@@ -63,6 +58,10 @@ class AlertGroupingService
 
         if (!$alert->isRoot()) {
             return $alert->groupRoot();
+        }
+
+        if ($alert->status_resolucao === Alert::STATUS_IGNORADO) {
+            return $this->groupIgnoredAlert($alert);
         }
 
         if (!in_array($alert->status_resolucao, Alert::GROUPABLE_STATUSES, true)) {
@@ -90,7 +89,47 @@ class AlertGroupingService
     }
 
     /**
-     * Corrige grupos pendentes e ignorados (resolvidos não são olhados):
+     * Agrega um alerta ignorado ao ignorado principal do mesmo serviço e da
+     * mesma regra, para que a lista de ignorados mostre uma linha por grupo.
+     * Não compara textos nem varre a base: é uma consulta só, feita quando o
+     * alerta é ignorado (a varredura periódica não olha ignorados).
+     * Retorna a raiz do grupo, ou null se não havia nenhum para agregar.
+     */
+    public function groupIgnoredAlert(Alert $alert): ?Alert
+    {
+        if (!$alert->isRoot() || !$alert->isIgnored() || !$alert->ignore_rule_id) {
+            return null;
+        }
+
+        $service = trim((string) $alert->service_name);
+
+        $root = Alert::query()
+            ->whereNull('parent_id')
+            ->whereKeyNot($alert->id)
+            ->where('status_resolucao', Alert::STATUS_IGNORADO)
+            ->where('ignore_rule_id', $alert->ignore_rule_id)
+            ->when(
+                $service !== '',
+                fn ($q) => $q->where('service_name', $service),
+                fn ($q) => $q->where(fn ($w) => $w->whereNull('service_name')->orWhere('service_name', ''))
+                    ->where('type', $alert->type)
+            )
+            ->orderBy('data_ocorrencia')
+            ->orderBy('id')
+            ->first();
+
+        if (!$root) {
+            return null;
+        }
+
+        $this->attachToParent($root, $alert);
+
+        // Se o alerta for mais antigo que a raiz atual, ele vira a raiz.
+        return $this->ensureOldestIsRoot($root->fresh());
+    }
+
+    /**
+     * Corrige grupos pendentes (resolvidos e ignorados não são olhados):
      *  - achata hierarquias aninhadas (neto -> raiz);
      *  - garante que a raiz de cada grupo seja sempre o alerta mais antigo.
      * Retorna quantos grupos tiveram a raiz trocada.

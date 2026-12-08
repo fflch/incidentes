@@ -21,30 +21,73 @@ class AlertController extends Controller
         $this->middleware('can:admin')->except(['resolve', 'show', 'assignToMe', 'storeComment']);
     }
 
+    /** Períodos da tela de resolvidos: chave => [rótulo, início do período]. */
+    protected function resolvedPeriods(): array
+    {
+        return [
+            'todos' => ['Todos', null],
+            'hoje' => ['Hoje', now()->startOfDay()],
+            '7d' => ['Últimos 7 dias', now()->subDays(7)],
+            '30d' => ['Últimos 30 dias', now()->subDays(30)],
+        ];
+    }
+
+    /**
+     * Histórico de alertas resolvidos (só os principais de cada grupo), com
+     * filtro por período de resolução, por quem resolveu e busca livre.
+     */
     public function resolved(Request $request)
     {
-        $alerts = Alert::query()
+        $periods = $this->resolvedPeriods();
+        $periodo = array_key_exists($request->input('periodo'), $periods) ? $request->input('periodo') : 'todos';
+        $resolvidoPor = $request->integer('resolvido_por') ?: null;
+
+        $base = fn () => Alert::query()->resolvido();
+
+        $alerts = $base()
             ->with(['atribuidoUser', 'resolvidoPor'])
-            ->whereNull('parent_id')
+            ->withCount('children')
+            ->withMax('children', 'data_ocorrencia')
+            ->when($periods[$periodo][1], fn ($q, $desde) => $q->where('resolvido_em', '>=', $desde))
+            ->when($resolvidoPor, fn ($q) => $q->where('resolvido_por_id', $resolvidoPor))
             ->when($request->filled('search'), function ($query) use ($request) {
-                $query->where(function ($q) use ($request) {
-                    $q->where('id_externo', 'like', '%' . $request->search . '%')
-                        ->orWhere('service_name', 'like', '%' . $request->search . '%')
-                        ->orWhere('mensagem', 'like', '%' . $request->search . '%')
-                        ->orWhere('comentario', 'like', '%' . $request->search . '%');
+                $term = '%' . $request->search . '%';
+                $query->where(function ($q) use ($term) {
+                    $q->where('id_externo', 'like', $term)
+                        ->orWhere('service_name', 'like', $term)
+                        ->orWhere('mensagem', 'like', $term)
+                        ->orWhere('comentario', 'like', $term);
                 });
             })
-            ->where('status_resolucao', 'resolvido')
             ->orderByDesc('resolvido_em')
             ->orderByDesc('updated_at')
             ->paginate(20)
             ->withQueryString();
 
+        // Contagem de cada aba (respeita o filtro de quem resolveu)
+        $tabs = collect($periods)->map(fn ($p) => [
+            'label' => $p[0],
+            'count' => $base()
+                ->when($p[1], fn ($q, $desde) => $q->where('resolvido_em', '>=', $desde))
+                ->when($resolvidoPor, fn ($q) => $q->where('resolvido_por_id', $resolvidoPor))
+                ->count(),
+        ]);
+
+        $resolvedores = User::query()
+            ->whereIn('id', $base()->select('resolvido_por_id')->whereNotNull('resolvido_por_id')->distinct())
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
         return view('alerts.resolved', [
             'alerts' => $alerts,
-            'title' => 'Alertas resolvidos',
-            'statusFilter' => 'resolvido',
-            'users' => User::getAdmins(),
+            'tabs' => $tabs,
+            'periodo' => $periodo,
+            'resolvidoPor' => $resolvidoPor,
+            'resolvedores' => $resolvedores,
+            // Números do cabeçalho: sem filtro
+            'countTotal' => $resolvidoPor ? $base()->count() : $tabs['todos']['count'],
+            'count7d' => $resolvidoPor ? $base()->where('resolvido_em', '>=', $periods['7d'][1])->count() : $tabs['7d']['count'],
+            'countMeus' => $base()->where('resolvido_por_id', auth()->id())->count(),
         ]);
     }
 

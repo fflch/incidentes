@@ -4,11 +4,16 @@ namespace App\Services;
 
 use App\Models\Alert;
 use App\Models\IgnoreRule;
+use App\Services\AlertGroupingService;
 use Illuminate\Support\Facades\Cache;
 
 class AlertIgnoreService
 {
     public const LAST_RUN_CACHE_KEY = 'alerts:apply-ignore-rules:last-run';
+
+    public function __construct(protected AlertGroupingService $grouping)
+    {
+    }
 
     /**
      * Aplica as regras para ignorar aos pendentes e guarda o resultado em
@@ -37,7 +42,8 @@ class AlertIgnoreService
      * Ignora os alertas principais pendentes cuja mensagem contém o texto de
      * alguma regra (ex.: inseridos direto via SQL, sem passar pelo evento
      * "creating" do model). O grupo inteiro (principal + repetições) é
-     * ignorado e perde o responsável.
+     * ignorado, perde o responsável e entra no grupo ignorado do mesmo
+     * serviço e regra, se houver.
      *
      * Alertas reativados manualmente depois de ignorados (nao_ignorar) são
      * respeitados e não são ignorados de novo.
@@ -66,6 +72,7 @@ class AlertIgnoreService
 
                     if ($rule) {
                         $alert->ignoreGroup($rule);
+                        $this->grouping->groupIgnoredAlert($alert->fresh());
                         $ignored++;
                     }
                 }

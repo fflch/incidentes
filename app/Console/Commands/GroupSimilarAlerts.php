@@ -10,7 +10,7 @@ class GroupSimilarAlerts extends Command
 {
     protected $signature = 'alerts:group-similar {--threshold=80}';
 
-    protected $description = 'Agrupa alertas similares (mesmo serviço e texto parecido) sob o alerta mais antigo do grupo.';
+    protected $description = 'Agrupa alertas similares (mesmo serviço e texto parecido) sob o alerta mais antigo do grupo (somente pendentes).';
 
     public function handle(AlertGroupingService $groupingService): int
     {
@@ -21,13 +21,12 @@ class GroupSimilarAlerts extends Command
         $result = $groupingService->run($threshold);
         $fixedRoots = $result['raizes_corrigidas'];
         $groupedPending = $result['pendentes_agrupados'];
-        $groupedIgnored = $result['ignorados_agrupados'];
 
         if ($fixedRoots > 0) {
             $this->warn("{$fixedRoots} grupo(s) tiveram a raiz corrigida para o alerta mais antigo.");
         }
 
-        $this->info("Agrupamento concluído: {$groupedPending} pendente(s) e {$groupedIgnored} ignorado(s) agrupado(s).");
+        $this->info("Agrupamento concluído: {$groupedPending} pendente(s) agrupado(s).");
         $this->line("Alertas principais pendentes antes da varredura: {$pendingBefore}");
 
         return self::SUCCESS;

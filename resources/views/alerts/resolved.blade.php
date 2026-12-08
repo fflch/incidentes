@@ -1,7 +1,16 @@
 @extends('layout')
 
 @section('content')
-<div class="container-fluid py-4">
+@php
+    // Mantém os filtros ao trocar de aba / limpar a busca
+    $filtros = fn (array $extra = []) => array_filter(array_merge([
+        'periodo' => $periodo,
+        'resolvido_por' => $resolvidoPor,
+        'search' => request('search'),
+    ], $extra), fn ($v) => $v !== null && $v !== '');
+@endphp
+
+<div class="ma-wrap py-4">
     @if(session('success'))
         <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm" role="alert">
             <i class="fas fa-check-circle me-1"></i> {{ session('success') }}
@@ -9,124 +18,179 @@
         </div>
     @endif
 
-    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-        <div>
-            <h1 class="h3 mb-1"><i class="fas fa-check-circle text-success me-2"></i>Histórico de Alertas Resolvidos</h1>
-            <p class="text-muted mb-0">Consulte os incidentes finalizados, comentários de encerramento, tempo de resolução e responsáveis.</p>
-        </div>
-        <div class="d-flex gap-2">
-            <a href="{{ route('home') }}" class="btn btn-outline-warning">
-                <i class="fas fa-exclamation-triangle me-1"></i> Ver Pendentes
-            </a>
-            <a href="{{ route('dashboard') }}" class="btn btn-outline-primary">
-                <i class="fas fa-chart-line me-1"></i> Dashboard
-            </a>
-        </div>
-    </div>
-
-    <!-- Barra de Pesquisa -->
-    <div class="card border-0 shadow-sm mb-4">
-        <div class="card-body">
-            <form method="GET" action="{{ route('alerts.resolved') }}" class="row g-2 align-items-center">
-                <div class="col-md-9">
-                    <div class="input-group">
-                        <span class="input-group-text bg-white border-end-0 text-muted"><i class="fas fa-search"></i></span>
-                        <input type="text" name="search" value="{{ request('search') }}" class="form-control border-start-0" placeholder="Buscar por ID externo, serviço, mensagem ou comentário da resolução...">
-                    </div>
+    <!-- Cabeçalho -->
+    <section class="ma-hero mb-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+            <div class="d-flex align-items-center gap-3 min-w-0">
+                <div class="ma-hero-avatar"><i class="fas fa-check-double"></i></div>
+                <div class="min-w-0">
+                    <div class="ma-eyebrow">Histórico</div>
+                    <h1 class="ma-title mb-1">Alertas resolvidos</h1>
+                    <div class="ma-subtitle">Incidentes finalizados, comentários de encerramento, tempo de resolução e responsáveis.</div>
                 </div>
-                <div class="col-md-3 d-flex gap-2">
-                    <button type="submit" class="btn btn-primary w-100">Pesquisar</button>
-                    @if(request('search'))
-                        <a href="{{ route('alerts.resolved') }}" class="btn btn-outline-secondary">Limpar</a>
-                    @endif
-                </div>
-            </form>
-        </div>
-    </div>
+            </div>
 
-    <!-- Lista de Alertas Resolvidos -->
-    <div class="row g-3">
+            <div class="d-flex gap-2 flex-wrap">
+                <a href="{{ route('home') }}" class="btn btn-sm ma-btn-ghost"><i class="fas fa-tv me-1"></i> Painel</a>
+                <a href="{{ route('dashboard') }}" class="btn btn-sm ma-btn-ghost"><i class="fas fa-chart-line me-1"></i> Dashboard</a>
+            </div>
+        </div>
+
+        <div class="ma-hero-stats">
+            <div class="ma-hero-stat">
+                <span class="ma-hero-stat-value text-success-soft">{{ $countTotal }}</span>
+                <span class="ma-hero-stat-label">Resolvidos</span>
+            </div>
+            <div class="ma-hero-stat">
+                <span class="ma-hero-stat-value">{{ $count7d }}</span>
+                <span class="ma-hero-stat-label">Últimos 7 dias</span>
+            </div>
+            <div class="ma-hero-stat">
+                <span class="ma-hero-stat-value">{{ $countMeus }}</span>
+                <span class="ma-hero-stat-label">Resolvidos por você</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- Filtros e busca -->
+    <section class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <nav class="ma-tabs" aria-label="Filtrar por período de resolução">
+            @foreach($tabs as $key => $tab)
+                <a href="{{ route('alerts.resolved', $filtros(['periodo' => $key === 'todos' ? null : $key])) }}"
+                   class="ma-tab {{ $periodo === $key ? 'active' : '' }}">
+                    {{ $tab['label'] }}
+                    <span class="ma-tab-count">{{ $tab['count'] }}</span>
+                </a>
+            @endforeach
+        </nav>
+
+        <form method="GET" action="{{ route('alerts.resolved') }}" class="d-flex gap-2 flex-wrap align-items-center">
+            @if($periodo !== 'todos')
+                <input type="hidden" name="periodo" value="{{ $periodo }}">
+            @endif
+            <select name="resolvido_por" class="form-select form-select-sm ma-select" aria-label="Resolvido por" onchange="this.form.submit()">
+                <option value="">Resolvido por: todos</option>
+                @foreach($resolvedores as $u)
+                    <option value="{{ $u->id }}" @selected($resolvidoPor === $u->id)>{{ $u->name }}</option>
+                @endforeach
+            </select>
+            <div class="ma-search">
+                <i class="fas fa-search ma-search-icon"></i>
+                <input type="search" name="search" value="{{ request('search') }}" class="form-control form-control-sm"
+                       placeholder="Buscar serviço, ID externo, mensagem, comentário…" aria-label="Buscar">
+                @if(request('search'))
+                    <a href="{{ route('alerts.resolved', $filtros(['search' => null])) }}" class="ma-search-clear" title="Limpar busca"><i class="fas fa-times"></i></a>
+                @endif
+            </div>
+        </form>
+    </section>
+
+    @if(request('search') || $resolvidoPor)
+        <div class="small text-muted mb-3">
+            {{ $alerts->total() }} {{ $alerts->total() === 1 ? 'resultado' : 'resultados' }}
+            @if(request('search')) para <strong>“{{ request('search') }}”</strong> @endif
+            @if($resolvidoPor) resolvidos por <strong>{{ $resolvedores->firstWhere('id', $resolvidoPor)?->name ?? '—' }}</strong> @endif
+            · <a href="{{ route('alerts.resolved', $periodo !== 'todos' ? ['periodo' => $periodo] : []) }}">limpar filtros</a>
+        </div>
+    @endif
+
+    <!-- Lista -->
+    <section class="row g-3">
         @forelse($alerts as $alert)
-            <div class="col-12">
-                <div class="card border-0 shadow-sm border-start border-4 border-success">
-                    <div class="card-body p-4">
-                        <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
-                            <div>
-                                <div class="d-flex gap-2 align-items-center mb-2 flex-wrap">
-                                    <span class="badge bg-success text-white text-uppercase px-3 py-1">
-                                        <i class="fas fa-check-double me-1"></i> Resolvido
+            @php
+                $repeticoes = (int) $alert->children_count;
+                $ultima = $alert->children_max_data_ocorrencia ? \Carbon\Carbon::parse($alert->children_max_data_ocorrencia) : null;
+            @endphp
+            <div class="col-12 col-xl-6">
+                <article class="ma-card is-done">
+                    <header class="d-flex justify-content-between align-items-start gap-2">
+                        <div class="min-w-0">
+                            <a href="{{ route('alerts.show', $alert) }}" class="ma-card-title">{{ $alert->service_name ?? $alert->type }}</a>
+                            <div class="d-flex flex-wrap gap-1 mt-1">
+                                @if($alert->type && $alert->type !== $alert->service_name)
+                                    <span class="ma-chip">{{ $alert->type }}</span>
+                                @endif
+                                <span class="ma-chip ma-chip-muted">#{{ $alert->id }}</span>
+                                @if($alert->id_externo)
+                                    <span class="ma-chip ma-chip-muted text-truncate" style="max-width: 220px;" title="ID externo: {{ $alert->id_externo }}">
+                                        <i class="fas fa-fingerprint me-1"></i>{{ $alert->id_externo }}
                                     </span>
-                                    <h4 class="mb-0 fw-bold text-dark">{{ $alert->service_name ?? $alert->type }}</h4>
-                                    <span class="badge bg-light text-secondary border">{{ $alert->type }}</span>
-                                    @if($tempo = $alert->tempoResolucaoFormatado())
-                                        <span class="badge bg-info-subtle text-info border border-info-subtle">
-                                            <i class="fas fa-stopwatch me-1"></i> Tempo de Resolução: {{ $tempo }}
-                                        </span>
-                                    @endif
-                                </div>
-
-                                <div class="row g-2 text-muted small mt-1">
-                                    <div class="col-sm-auto me-3">
-                                        <i class="fas fa-fingerprint me-1"></i> ID Externo: <strong>{{ $alert->id_externo }}</strong>
-                                    </div>
-                                    <div class="col-sm-auto me-3">
-                                        <i class="fas fa-calendar-alt me-1"></i> Ocorrência: <strong>{{ $alert->data_ocorrencia?->format('d/m/Y H:i') }}</strong>
-                                    </div>
-                                    <div class="col-sm-auto me-3 text-success">
-                                        <i class="fas fa-calendar-check me-1"></i> Resolução: <strong>{{ $alert->dataResolucao()?->format('d/m/Y H:i') ?? '—' }}</strong>
-                                    </div>
-                                    <div class="col-sm-auto me-3">
-                                        <i class="fas fa-user me-1"></i> Atribuído a: <strong>{{ $alert->atribuidoUser?->name ?? 'Não atribuído' }}</strong>
-                                    </div>
-                                    <div class="col-sm-auto">
-                                        <i class="fas fa-user-check me-1"></i> Resolvido por: <strong>{{ $alert->resolvidoPor?->name ?? 'Sistema' }}</strong>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="d-flex gap-2 flex-wrap align-items-center">
-                                <a href="{{ route('alerts.show', $alert) }}" class="btn btn-sm btn-outline-primary">
-                                    <i class="fas fa-expand-alt me-1"></i> Detalhes
-                                </a>
-
-                                <form method="POST" action="{{ route('alerts.reopen', $alert) }}" onsubmit="return confirm('Tem certeza que deseja reabrir este alerta?');">
-                                    @csrf
-                                    <button type="submit" class="btn btn-sm btn-outline-warning">
-                                        <i class="fas fa-undo me-1"></i> Reabrir Alerta
-                                    </button>
-                                </form>
+                                @endif
                             </div>
                         </div>
+                        <span class="ma-pill flex-shrink-0"><i class="fas fa-check me-1"></i>Resolvido</span>
+                    </header>
 
-                        <!-- Comentário Obrigatório de Resolução Registrado -->
-                        <div class="mt-3 p-3 bg-success-subtle rounded border border-success-subtle">
-                            <div class="small fw-bold text-success mb-1">
-                                <i class="fas fa-comment-alt me-1"></i> Comentário do Atendimento / Resolução:
-                            </div>
-                            <div class="text-dark">
-                                {{ $alert->comentario ?: 'Nenhum comentário registrado no fechamento.' }}
-                            </div>
-                        </div>
+                    <div class="ma-meta">
+                        <span title="Ocorrência {{ $alert->data_ocorrencia?->format('d/m/Y H:i:s') }}">
+                            <i class="far fa-calendar me-1"></i>{{ $alert->data_ocorrencia?->format('d/m/Y H:i') }}
+                        </span>
+                        <span title="Responsável">
+                            <i class="fas fa-user me-1"></i>{{ $alert->atribuidoUser?->name ?? 'Não atribuído' }}
+                        </span>
+                        @if($repeticoes > 0)
+                            <span class="ma-repeat" title="Última ocorrência {{ $ultima?->format('d/m/Y H:i') }}">
+                                <i class="fas fa-redo-alt me-1"></i>{{ $repeticoes + 1 }} ocorrências
+                                @if($ultima) · última {{ $ultima->diffForHumans() }} @endif
+                            </span>
+                        @endif
                     </div>
-                </div>
+
+                    <div class="ma-log">{{ \Illuminate\Support\Str::limit($alert->mensagem, 400) }}</div>
+
+                    <div class="ma-resolution">
+                        <div class="d-flex justify-content-between flex-wrap gap-1 mb-1">
+                            <span class="fw-semibold"><i class="fas fa-check-double me-1"></i> Resolvido por {{ $alert->resolvidoPor?->name ?? 'Sistema' }}</span>
+                            <span class="small" title="{{ $alert->dataResolucao()?->format('d/m/Y H:i:s') }}">
+                                {{ $alert->dataResolucao()?->format('d/m/Y H:i') }}
+                                @if($tempo = $alert->tempoResolucaoFormatado())
+                                    · em {{ $tempo }}
+                                @endif
+                            </span>
+                        </div>
+                        <div class="ma-resolution-text">{{ $alert->comentario ?: 'Nenhum comentário registrado no fechamento.' }}</div>
+                    </div>
+
+                    <footer class="ma-card-footer">
+                        <a href="{{ route('alerts.show', $alert) }}" class="btn btn-sm btn-outline-primary">
+                            <i class="fas fa-eye me-1"></i> Ver
+                        </a>
+                        <form method="POST" action="{{ route('alerts.reopen', $alert) }}" class="d-inline" onsubmit="return confirm('Deseja reabrir este alerta?');">
+                            @csrf
+                            <button type="submit" class="btn btn-sm btn-outline-warning">
+                                <i class="fas fa-undo me-1"></i> Reabrir
+                            </button>
+                        </form>
+                    </footer>
+                </article>
             </div>
         @empty
             <div class="col-12">
-                <div class="card border-0 shadow-sm py-5 text-center text-muted">
-                    <div class="py-4">
-                        <i class="fas fa-folder-open fa-3x mb-3 text-secondary opacity-50"></i>
-                        <h5>Nenhum alerta resolvido encontrado</h5>
-                        <p class="mb-0">Não foram encontrados incidentes resolvidos correspondentes à sua pesquisa.</p>
-                    </div>
+                <div class="ma-empty">
+                    <div class="ma-empty-icon"><i class="fas {{ request('search') ? 'fa-search' : 'fa-folder-open' }}"></i></div>
+                    <h3 class="h5 fw-bold mb-1">Nenhum alerta resolvido encontrado</h3>
+                    <p class="text-muted mb-0">
+                        @if(request('search'))
+                            Nenhum alerta resolvido corresponde à busca “{{ request('search') }}”.
+                        @else
+                            Não há incidentes resolvidos para os filtros escolhidos.
+                        @endif
+                    </p>
                 </div>
             </div>
         @endforelse
-    </div>
+    </section>
 
-    <!-- Paginação -->
-    <div class="mt-4">
-        {{ $alerts->links() }}
-    </div>
+    @if($alerts->hasPages())
+        <div class="mt-4 d-flex justify-content-center">
+            {{ $alerts->links() }}
+        </div>
+    @endif
 </div>
-@endsection
 
+@include('partials.alert-cards-style')
+<style>
+    .ma-select { width: auto; max-width: 240px; height: 38px; border-radius: 10px; border-color: #d0d5dd; }
+    @media (max-width: 575.98px) { .ma-select { max-width: 100%; width: 100%; } }
+</style>
+@endsection

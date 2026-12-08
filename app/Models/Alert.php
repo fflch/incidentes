@@ -28,8 +28,12 @@ class Alert extends Model
     public const STATUS_RESOLVIDO = 'resolvido';
     public const STATUS_IGNORADO = 'ignorado';
 
-    /** Status cujos alertas passam pelo agrupamento de similares. */
-    public const GROUPABLE_STATUSES = [self::STATUS_PENDENTE, self::STATUS_IGNORADO];
+    /**
+     * Status cujos alertas passam pelo agrupamento de similares. Só pendentes:
+     * resolvidos e ignorados não são mais olhados (a base tem centenas de
+     * milhares de alertas fechados).
+     */
+    public const GROUPABLE_STATUSES = [self::STATUS_PENDENTE];
 
     protected $casts = [
         'data_ocorrencia' => 'datetime',

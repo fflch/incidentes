@@ -67,8 +67,9 @@ class IgnoreRulesTest extends TestCase
         $this->assertSame($regra->id, $primeiro->ignore_rule_id);
         $this->assertNotNull($primeiro->resolvido_em);
 
-        // Repetição semelhante também é ignorada e agrupada ao ignorado
-        $this->ingest('2', 'SSL: Certificate will expire in 29 days')->assertCreated();
+        // Repetição do mesmo serviço e regra também é ignorada e agrupada ao ignorado
+        $this->ingest('2', 'SSL: Certificate will expire in 29 days')->assertCreated()
+            ->assertJsonPath('status', 'ignorado');
         $this->assertSame($primeiro->id, Alert::where('id_externo', '2')->first()->parent_id);
 
         // Alerta normal continua pendente e atribuído
@@ -80,7 +81,55 @@ class IgnoreRulesTest extends TestCase
         $this->getJson('/api/public-alerts')->assertJsonPath('total', 1);
     }
 
-    public function test_varredura_agrupa_ignorados_entre_si_sem_misturar_com_pendentes(): void
+    public function test_ignorado_so_agrupa_com_mesmo_servico_e_mesma_regra(): void
+    {
+        $regraA = IgnoreRule::create(['pattern' => 'request token']);
+        $regraB = IgnoreRule::create(['pattern' => 'SmtpConnect']);
+
+        $delpo = $this->alert('1', '2026-11-10 08:00:00', ['service_name' => 'delpo', 'mensagem' => 'Error em obter request token']);
+        $delpo2 = $this->alert('2', '2026-11-10 09:00:00', ['service_name' => 'delpo', 'mensagem' => 'Outro texto: request token']);
+        $wifi = $this->alert('3', '2026-11-10 10:00:00', ['service_name' => 'wifi', 'mensagem' => 'Error em obter request token']);
+        $smtp = $this->alert('4', '2026-11-10 11:00:00', ['service_name' => 'delpo', 'mensagem' => 'SmtpConnect() threw exception']);
+
+        $grouping = app(AlertGroupingService::class);
+        foreach ([$delpo, $delpo2, $wifi, $smtp] as $a) {
+            $grouping->groupAlert($a->fresh());
+        }
+
+        $this->assertSame($regraA->id, $delpo2->fresh()->ignore_rule_id);
+        $this->assertSame($delpo->id, $delpo2->fresh()->parent_id);
+        $this->assertNull($wifi->fresh()->parent_id);
+        $this->assertSame($regraB->id, $smtp->fresh()->ignore_rule_id);
+        $this->assertNull($smtp->fresh()->parent_id);
+    }
+
+    public function test_aplicar_regras_agrupa_no_ignorado_existente(): void
+    {
+        $regra = IgnoreRule::create(['pattern' => 'request token']);
+        $existente = $this->alert('1', '2026-11-10 08:00:00', ['mensagem' => 'Error em obter request token']);
+        $this->assertTrue($existente->fresh()->isIgnored());
+
+        // Inserido via SQL: não passa pelo evento "creating", chega pendente
+        $id = \Illuminate\Support\Facades\DB::table('alerts')->insertGetId([
+            'type' => 'zabbix',
+            'id_externo' => '2',
+            'service_name' => 'Portal',
+            'data_ocorrencia' => '2026-11-10 09:00:00',
+            'mensagem' => 'Error em obter request token',
+            'status_resolucao' => 'pendente',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->artisan('alerts:apply-ignore-rules')->assertSuccessful();
+
+        $novo = Alert::find($id);
+        $this->assertTrue($novo->isIgnored());
+        $this->assertSame($regra->id, $novo->ignore_rule_id);
+        $this->assertSame($existente->id, $novo->parent_id);
+    }
+
+    public function test_varredura_nao_agrupa_ignorados(): void
     {
         $ignA = $this->alert('1', '2026-11-10 08:00:00', ['status_resolucao' => 'ignorado']);
         $ignB = $this->alert('2', '2026-11-10 09:00:00', ['status_resolucao' => 'ignorado']);
@@ -88,8 +137,9 @@ class IgnoreRulesTest extends TestCase
 
         $result = app(AlertGroupingService::class)->run();
 
-        $this->assertSame(1, $result['ignorados_agrupados']);
-        $this->assertSame($ignA->id, $ignB->fresh()->parent_id);
+        $this->assertArrayNotHasKey('ignorados_agrupados', $result);
+        $this->assertNull($ignA->fresh()->parent_id);
+        $this->assertNull($ignB->fresh()->parent_id);
         $this->assertNull($pend->fresh()->parent_id);
     }
 
